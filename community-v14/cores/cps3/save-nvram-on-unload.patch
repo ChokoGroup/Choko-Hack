@@ -1,0 +1,22 @@
+--- a/src/burner/libretro/libretro.cpp
++++ b/src/burner/libretro/libretro.cpp
+@@ -621,11 +621,3 @@
+ {
+-   char output[128];
+-
+-   if (driver_inited)
+-   {
+-      snprintf (output, sizeof(output), "%s%c%s.fs", g_save_dir, slash, BurnDrvGetTextA(DRV_NAME));
+-      BurnStateSave(output, 0);
+-      BurnDrvExit();
+-   }
+-   driver_inited = false;
++   retro_unload_game();
+    BurnLibExit();
+@@ -1220,2 +1212,6 @@
+    {
++      // Save CPS-3 EEPROM before the driver releases its memory.
++      char output[128];
++      snprintf (output, sizeof(output), "%s%c%s.fs", g_save_dir, slash, BurnDrvGetTextA(DRV_NAME));
++      BurnStateSave(output, 0);
+       BurnDrvExit();

@@ -1,0 +1,16 @@
+A 2 S 2000 1944.png 1944.zip 1944.ogg 0 1944 The Loop Master
+B 2 B 1994 avp.png avsp.zip avsp.ogg 0 Aliens vs Predator
+C 2 B 1994 armored-warriors.png armwar.zip armwar.ogg 0 Armored Warriors
+C 1 B 1991 captain-commando.png captcomm.zip captcomm.ogg 0 Captain Commando
+C 2 R 1997 csc.png csclub.zip csclub.ogg 0 Capcom Sports Club
+D 2 F 1995 cyberbots.png cybots.zip cybots.ogg 0 Cyberbots Full Metal Madness
+A 2 F 1994 darkstalkers.png dstlku.zip dstlk.ogg 0 Dalkstalkers
+C 2 S 1993 eco-fighters.png ecofghtru.zip ecofghtr.ogg 0 Eco Fighters
+A 1 B 1989 final-fight.png ffight.zip ffight.ogg 0 Final Fight
+A 1 P 1988 ghoulsnghosts.png ghouls.zip ghouls.ogg 0 Ghouls n Ghosts
+A 2 S 1999 gigawing.png gigawing.zip gigawing.ogg 0 Gigawing
+C 2 F 1995 megaman.png megaman.zip megaman.ogg 0 Megaman The Power Battle
+E 2 S 2001 progear.png progear.zip progear.ogg 0 Progear
+A 1 F 1992 sf2-hyper-fighting.png sf2hf.zip sf2ce.ogg 0 Street Fighter 2 Hyper Fighting
+A 1 P 1989 strider.png strider.zip strider.ogg 0 Strider
+A 2 Z 1996 super-puzzle-fighter-2-turbo.png spf2t.zip spf2t.ogg 0 Super Puzzle Fighter 2 Turbo

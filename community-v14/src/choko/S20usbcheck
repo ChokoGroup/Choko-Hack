@@ -1,0 +1,1065 @@
+#!/bin/bash
+# Downloaded from https://github.com/robxu9/bash-static/releases/latest
+
+# /etc/init.d/S20usbcheck
+# Choko Hack v13.3.0
+
+# We use a simple string compare, since until 10.0.0 CHOKOVERSION wasn't set
+# Future versions need to keep this in mind
+export CHOKOVERSION="13.3.0"
+_var_menu_choko_ver=" Choko Hack v${CHOKOVERSION%'.0'}"; _var_menu_choko_ver="${_var_menu_choko_ver%'.0'} "
+_var_wanted_screen_resolution="auto"
+
+. /opt/capcom/choko-boot-media.sh
+
+# Keep /boot on the disk that contains the mounted Linux root.
+fixfstab() {
+  local pending
+  cha_find_root_media && [ -b "$cha_boot_device" ] && [ ! -L /boot ] || return 1
+  if ! cha_boot_matches_root && awk '$5 == "/boot" { found=1 } END { exit !found }' /proc/self/mountinfo; then
+    umount /boot || return 1
+    # A lower mount may have been hidden by the mount we just removed.
+    if awk '$5 == "/boot" { found=1 } END { exit !found }' /proc/self/mountinfo; then
+      return 1
+    fi
+  fi
+  pending=$(mktemp /etc/.cha-fstab.XXXXXX) || return 1
+  if ! cp -p /etc/fstab "$pending" || ! awk -v device="$cha_boot_device" '
+      $1 !~ /^#/ && $2 == "/boot" { if (!seen++) { if ($1 == device) print; else { $1=device; print } }; next }
+      { print }
+      END { if (!seen) print device "\t/boot\tvfat\tdefaults\t0\t0" }
+    ' /etc/fstab > "$pending"; then
+    rm -f "$pending"
+    return 1
+  fi
+  if cmp -s /etc/fstab "$pending"; then
+    rm -f "$pending"
+  elif ! mv -f "$pending" /etc/fstab; then
+    rm -f "$pending"
+    return 1
+  fi
+  if ! cha_boot_matches_root; then
+    mkdir -p /boot && mount /boot && cha_boot_matches_root || return 1
+  fi
+}
+
+# Return true if /boot is mounted with write access, remounting it read-write if needed
+# (it can be read-only because of fstab options, or remounted read-only by the kernel after FAT errors)
+bootWritable() {
+  cha_boot_matches_root || return 1
+  _var_boot_mount_options="$(awk '$2 == "/boot" { print $4; exit }' /proc/mounts)"
+  case ",$_var_boot_mount_options," in
+    ,,)
+      # Not mounted: don't write in the /boot folder of the root partition
+      return 1
+    ;;
+    *,ro,*)
+      mount -o remount,rw /boot 2> /dev/null
+      _var_boot_mount_options="$(awk '$2 == "/boot" { print $4; exit }' /proc/mounts)"
+    ;;
+  esac
+  case ",$_var_boot_mount_options," in
+    *,rw,*)
+      return 0
+    ;;
+  esac
+  return 1
+}
+
+# Get the id of a menu option, used to save and find the default menu option
+# Chars that could break this script when saved in it are replaced with underscore
+# Ids saved by older versions (only quotes and slash were replaced) are the same, if they have no other special chars
+getMenuOptionId() {
+  _var_menu_option_id="${1//[\"\'\/]/_}"
+  _var_menu_option_id="${_var_menu_option_id//[\`\$\\&]/_}"
+}
+
+# Return true if version $1 is older than version $2 (format X.Y.Z)
+isVersionOlder() {
+  _array_version_1=(${1//./ })
+  _array_version_2=(${2//./ })
+  for _var_version_index in 0 1 2
+  do
+    [ $((10#${_array_version_1[_var_version_index]:-0})) -lt $((10#${_array_version_2[_var_version_index]:-0})) ] && return 0
+    [ $((10#${_array_version_1[_var_version_index]:-0})) -gt $((10#${_array_version_2[_var_version_index]:-0})) ] && return 1
+  done
+  return 1
+}
+
+start() {
+  . /opt/capcom/choko-preferences.lib.sh
+  . /opt/capcom/choko-ui.lib.sh
+  . /opt/capcom/choko-game-cores.lib.sh
+  . /opt/capcom/choko-core-library.lib.sh
+  . /opt/capcom/choko-core-matrix.lib.sh
+  . /opt/capcom/choko-game-library.lib.sh
+  . /opt/capcom/choko-usb-library.lib.sh
+  . /opt/capcom/choko-game-library-menu.lib.sh
+  . /opt/capcom/choko-library-export.lib.sh
+  cha_library_init
+  local -A _cha_core_lists=() _cha_core_files=() _cha_core_dirs=() _cha_core_modes=()
+  local -A _cha_library_list_ids=()
+  _cha_route=auto
+  _cha_auto_attempted=0
+  cha_enabled wifi || cha_wifi_stop || :
+
+  fixfstab
+
+  if [ -f /opt/capcom/assets/manifest.txt ]
+  then
+    # CHA OS is about to be updated, prepare to restore Choko scripts after update
+    touch /.choko/runafterupdate
+  else
+    _var_wait_for_USB_countdown=0
+    _var_wait_in_menu_countdown=10
+    _var_stop_countdown_default="N"
+    _var_menu_default_option="none"
+    _var_persistent_Joystick_Mode="No"
+    _var_Golden_UI_easter_egg="random"
+    _var_menu_font_name="default"
+    cha_load_settings
+    /usr/bin/setfont "$_var_menu_font_name"
+
+    # If there are any "tmp_dlfile" it means a firmware update may have failed
+    if [ -f /opt/capcom/tmp_dlfile ] && [ ! -f /opt/capcom/assets/manifest.txt.backup ]
+    then
+      # Without the backup of the list of files to update, the update can't be reinstalled from here
+      echo -e "\n\n\e[0;31mLooks like the last firmware update could not download/install all files!\e[m\nIgnoring last firmware update problems.\nReinstall update if you find issues.\n"
+      rm /opt/capcom/tmp_dlfile
+      sleep 5
+      echo -ne "\e[1;1H\e[m\ec"
+    elif [ -f /opt/capcom/tmp_dlfile ]
+    then
+      echo -e "\n\n\e[0;31mLooks like the last firmware update could not download/install all files!\e[m\nReinstalling the firmware update is highly recommended.\nYou may need to reinstall multiple times, depending on network conditions."
+      _var_keep_asking="Y"
+      _var_selected_option="Yes"
+      until [ "$_var_keep_asking" = "N" ]
+      do
+        echo -ne "\rReinstall firmware update? \e[1;93m$_var_selected_option\e[m "
+        case "$(readjoysticks j1)" in
+          U|D|R|L)
+            if [ "$_var_selected_option" = "No" ]
+            then
+              _var_selected_option="Yes"
+            else
+              _var_selected_option="No"
+            fi
+          ;;
+          0|1|2|3|4|5|6|7)
+            if [ "$_var_selected_option" = "Yes" ]
+            then
+              # Restore manifest.txt with list of files to update
+              cp /opt/capcom/assets/manifest.txt.backup /opt/capcom/assets/manifest.txt
+              touch /.choko/runafterupdate
+              echo -e "\nReinstalling firmware update...\n\e[1;93mRepeat this until you are not asked again.\e[m"
+              sleep 5
+              echo -ne "\e[1;1H\e[m\ec"
+              exit
+            else
+              echo -e "\n\nAre you sure?\nThere can be serious issues if the update is not fully successful.\nPlease confirm your answer."
+              _var_selected_option="Yes"
+              until [ "$_var_keep_asking" = "N" ]
+              do
+                echo -ne "\rReinstall firmware update? \e[1;93m$_var_selected_option\e[m "
+                case "$(readjoysticks j1)" in
+                  U|D|R|L)
+                    if [ "$_var_selected_option" = "No" ]
+                    then
+                      _var_selected_option="Yes"
+                    else
+                      _var_selected_option="No"
+                    fi
+                  ;;
+                  0|1|2|3|4|5|6|7)
+                    _var_keep_asking="N"
+                    if [ "$_var_selected_option" = "Yes" ]
+                    then
+                      # Restore manifest.txt with list of files to update
+                      cp /opt/capcom/assets/manifest.txt.backup /opt/capcom/assets/manifest.txt
+                      touch /.choko/runafterupdate
+                      echo -e "\nReinstalling firmware update...\n\e[1;93mRepeat this until you are not asked again.\e[m"
+                      sleep 5
+                      echo -ne "\e[1;1H\e[m\ec"
+                      exit
+                    fi
+                  ;;
+                esac
+              done
+            fi
+          ;;
+        esac
+      done
+      echo -e "\nIgnoring last firmware update problems.\nReinstall update if you find issues.\n"
+      rm /opt/capcom/tmp_dlfile
+      sleep 5
+      echo -ne "\e[1;1H\e[m\ec"
+    fi
+
+    if [ -f /.choko/runafterupdate ]
+    then
+      echo -e "\n\nRestoring the files needed for Choko Hack..."
+      if bootWritable
+      then
+        # Keep the DTB used before installing Choko Hack (restored by the uninstaller)
+        [ -f /.choko/sun8i-h3-orangepi-pc.dtb.original ] || cp /boot/sun8i-h3-orangepi-pc.dtb /.choko/sun8i-h3-orangepi-pc.dtb.original
+        cp /.choko/sun8i-h3-orangepi-pc.dtb /boot/sun8i-h3-orangepi-pc.dtb
+        [ "$_var_wanted_screen_resolution" = "720p" ] && cp /.choko/720p.boot.scr /boot/boot.scr
+        sync
+      fi
+      if ! cmp -s /.choko/sun8i-h3-orangepi-pc.dtb /boot/sun8i-h3-orangepi-pc.dtb
+      then
+        # Not retried here (it would reboot forever), a DTB that doesn't allow USB drives is restored later at boot
+        echo -e "\e[0;31mCould not write the DTB in /boot!\e[m"
+        sleep 3
+      fi
+      # Delete leftovers from official firmware updates
+      find / -type f \( -iname "*.old" -or -iname "Thumbs.db" \) -exec rm {} +
+      [ -f /.choko/S21capcom.original ] || cp /etc/init.d/S21capcom /.choko/S21capcom.original
+      cp /.choko/S21capcom.choko /etc/init.d/S21capcom
+      # Disable SSH server present in v1.7 official firmware img file
+      # If you need SSH or FTP server, use those in Choko Hack Extras folder
+      [ -f /etc/init.d/S50sshd ] && mv /etc/init.d/S50sshd /.choko/S50sshd.original
+      if [ -f /etc/init.d/S20joystick ] || [ -f /opt/capcom/updater2 ]
+      then
+        [ -f /.choko/S20joystick.original ] || cp /etc/init.d/S20joystick /.choko/S20joystick.original
+        cp /.choko/S20joystick.choko /etc/init.d/S20joystick
+      fi
+      [ -f /.choko/S40network.original ] || cp /etc/init.d/S40network /.choko/S40network.original
+      cp /.choko/S40network.choko /etc/init.d/S40network
+      rm /.choko/runafterupdate
+      touch /tmp/donotruncapcom
+      echo -en "\n\nDone!\nRebooting now."
+      /etc/init.d/S11chokopoweroff rebootnow
+      exit
+    else
+
+      # The same DTB is used in Arcade Mode and USB Joystick Mode (S20joystick switches the USB port to device mode)
+      # If the CHA booted with a DTB where the USB port is only in device mode (like the one from firmware 1.7), USB drives and USB Joystick Mode don't work
+      if grep -q peripheral /proc/device-tree/soc/usb@1c19000/dr_mode 2> /dev/null && ! cmp -s /.choko/sun8i-h3-orangepi-pc.dtb /boot/sun8i-h3-orangepi-pc.dtb
+      then
+        echo -e "\n\nRestoring the DTB needed to access USB drives..."
+        if bootWritable
+        then
+          cp /.choko/sun8i-h3-orangepi-pc.dtb /boot/sun8i-h3-orangepi-pc.dtb
+          sync
+        fi
+        if cmp -s /.choko/sun8i-h3-orangepi-pc.dtb /boot/sun8i-h3-orangepi-pc.dtb
+        then
+          touch /tmp/donotruncapcom
+          echo -en "Rebooting now."
+          /etc/init.d/S11chokopoweroff rebootnow
+          exit
+        fi
+        echo -e "\e[0;31mCould not restore the DTB!\e[m"
+        sleep 3
+      fi
+
+      # Function to show the Choko Menu
+      updateChokoMenu () {
+        if [ $1 -eq $_var_selected_option ]
+        then
+          echo -en "\e[$((_var_menu_top_row + $1 + 2));${_var_menu_left_column}H$BorderColor$VerticalBar$CountdownColor  >>> "
+          if [ $1 -lt $_var_menu_USB_number_of_lines ]
+          then
+            printf '%b%-*s%b' "$BorderColor" $_var_lenght_of_menu_lists_names "(USB) ${_array_menu_lists_names[$1]}" "  $BorderColor$VerticalBar\e[m\n"
+          else
+            printf '%b%-*s%b' "$BorderColor" $_var_lenght_of_menu_lists_names "${_array_menu_lists_names[$1]}" "  $BorderColor$VerticalBar\e[m\n"
+          fi
+        else
+          echo -en "\e[$((_var_menu_top_row + $1 + 2));${_var_menu_left_column}H$BorderColor$VerticalBar      "
+          if [ $1 -lt $_var_menu_USB_number_of_lines ]
+          then
+            printf '%b%-*s%b' "\e[m(USB) $OptionColor" $((_var_lenght_of_menu_lists_names - 6)) "${_array_menu_lists_names[$1]}" "  $BorderColor$VerticalBar\e[m\n"
+          else
+            printf '%b%-*s%b' "\e[m$OptionColor" $_var_lenght_of_menu_lists_names "${_array_menu_lists_names[$1]}" "  $BorderColor$VerticalBar\e[m\n"
+         fi
+        fi
+      }
+
+      # Function to show the Choko Menu
+      showChokoMenu () {
+
+        # Top line + border space
+        echo -ne "\e[$_var_menu_top_row;${_var_menu_left_column}H$BorderColor$TopLeftCorner$HorizontalBar\e[10m${_var_menu_choko_ver}\e[12m"
+        i=$((_var_lenght_of_menu_lists_names + fix_menu_width - ${#_var_menu_choko_ver}))
+        while [ $((i--)) -gt 1 ]
+        do
+          echo -ne "$HorizontalBar"
+        done
+        printf '%b%-*s%b' "$TopRightCorner\n\e[${_var_menu_left_column}G$VerticalBar" $((_var_lenght_of_menu_lists_names + fix_menu_width)) " " "$VerticalBar\n"
+
+        # Menu options list
+        i=0
+        while [ $i -lt ${#_array_menu_lists_names[@]} ]
+        do
+          updateChokoMenu $((i++))
+        done
+
+        # Border space + bottom line
+        printf '%b%-*s%b' "\e[${_var_menu_left_column}G$BorderColor$VerticalBar" $((_var_lenght_of_menu_lists_names + fix_menu_width)) " " "$VerticalBar\n\e[${_var_menu_left_column}G$BottomLeftCorner"
+        i=$((_var_lenght_of_menu_lists_names + fix_menu_width))
+        while [ $((i--)) -gt 0 ]
+        do
+          echo -ne "$HorizontalBar"
+        done
+        echo -e "$BottomRighCorner\e[m"
+      }
+
+      cha_prepare_launch_script () {
+        local script_file=$1
+        # Convert Windows and Macintosh EOL to Linux EOL if needed
+        if [ -f "$script_file" ] && grep -q $'\r' "$script_file"
+        then
+          if [ "$(awk 'BEGIN{x=0}{if(NR>1){x=1;exit}}END{print x}' "$script_file")" = "0" ]
+          then
+            # Macintosh CR style
+            sed -i 's/\r/\n/g' "$script_file" 2> /dev/null
+            sync
+            sleep 1
+          elif grep -q $'\r$' "$script_file"
+          then
+            # Windows CRLF style
+            sed -i $'s/\r$//' "$script_file" 2> /dev/null
+            sync
+            sleep 1
+          fi
+        fi
+      }
+
+      # Function to run a menu option, returns the exit code of the menu option
+      runMenuOption () {
+        local entry=${_array_menu_lists_exec_paths[$1]} result selected_core usb_list=0 catalogue pack name state
+        if [[ ${_cha_library_list_ids[$entry]:-} ]]; then
+          if cha_library_launch "${_cha_library_list_ids[$entry]}"; then return 0; fi
+          cha_message 'The selected list could not open. Check its ROMs, BIOS and core selections.'
+          return 202
+        fi
+        _var_name_of_script_file="${entry#\"}"
+        _var_name_of_script_file="${_var_name_of_script_file%%\"*}"
+        # Capcom Games - Official List: leave Choko Menu and start the official games
+        if [ -z "$_var_name_of_script_file" ]; then cha_core_launch_main; return 0; fi
+        if cha_usb_list_entry "$entry"; then
+          usb_list=1; catalogue=${_cha_core_lists[$entry]}; pack=${catalogue%/*}
+          name=${catalogue##*/}; name=${name%.txt}; state=$(cha_usb_state "$pack" "$name")
+          if [[ -d $state/merge ]] || cha_usb_list_hidden "$pack" "$name"; then
+            cha_message 'The USB list is removed or has an unfinished merge. Open Game list manager.'
+            return 202
+          fi
+          if [[ -d $state/excluded && -f $catalogue ]] &&
+             [[ ! $(cha_core_games <(cha_usb_filter_catalogue "$pack" "$name" "$catalogue")) ]]; then
+            cha_message 'The USB list has no games. Add or merge games in Game list manager.'
+            return 202
+          fi
+          if cha_usb_has_raw_snes "$pack/roms/$name"; then
+            selected_core=$(cha_core_prepare_list_default "$entry") || selected_core=
+            if cha_usb_launch_raw "$pack" "$name" "$selected_core"; then return 0; fi
+            cha_core_release_list_default "$selected_core" || :
+            cha_message 'The SNES list could not open. Check the raw ROM files and choose a SNES core in Game list manager.'
+            return 202
+          fi
+        fi
+        cha_prepare_launch_script "$_var_name_of_script_file"
+        selected_core=$(cha_core_prepare_list_default "$entry") || selected_core=
+        _var_folder_to_go="${_var_name_of_script_file%/*}"
+        [ -d "$_var_folder_to_go" ] && cd "$_var_folder_to_go"
+        eval "cha_run_list_launcher $entry"; result=$?
+        if [ "$result" = 0 ]; then
+          if ((usb_list)) && ! cha_usb_apply_list "$entry"; then
+            cha_core_release_list_default "$selected_core" || :
+            cha_message 'The USB list changes could not be loaded. Restart the CHA before trying again.'
+            return 202
+          fi
+          cha_core_launch_list "$entry" "$selected_core"
+        fi
+        cha_core_release_list_default "$selected_core" || :
+        return "$result"
+      }
+
+      cha_stage_carousel() {
+        local initial=$1 fallback= entry title index count=0
+        local session=/run/cha-carousel
+        local -A switchable=()
+        local -a names=()
+        for index in "${!_array_menu_lists_exec_paths[@]}"; do
+          entry=${_array_menu_lists_exec_paths[index]}
+          if [[ $entry == '""' ]]; then
+            fallback=$index
+          elif [[ ! ${_cha_library_list_ids[$entry]:-} ]] && ! cha_usb_list_entry "$entry" &&
+               [[ $entry != '"/.choko/usb_exec.sh" '* ]]; then
+            continue
+          fi
+          title=${_array_menu_lists_names[index]}
+          title=${title//[$'\t\r\n']/ }
+          if ((index<_var_menu_USB_number_of_lines)); then title="(USB) $title"; fi
+          names[index]=$title
+          switchable[$index]=1
+          count=$((count+1))
+        done
+        [[ $fallback && ${switchable[$initial]:-} ]] && ((count>1)) || return 1
+        /opt/capcom/cha-list-mount --probe >/dev/null 2>&1 || return 1
+        mkdir -m 700 -- "$session" || return 1
+        if (
+          umask 077
+          for index in "${!names[@]}"; do printf '%s\t%s\n' "$index" "${names[index]}"; done > "$session/choices.tsv"
+          { declare -p initial fallback switchable CHOKOVERSION LUCKY _array_menu_lists_exec_paths _cha_core_lists \
+              _cha_core_files _cha_core_dirs _cha_core_modes _cha_library_list_ids
+            declare -f runMenuOption cha_prepare_launch_script; } > "$session/catalogue.sh"
+        ); then return 0; fi
+        rm -f -- "$session/choices.tsv" "$session/catalogue.sh"
+        rmdir -- "$session"
+        return 1
+      }
+
+      cha_launch_boot_option() {
+        cha_stage_carousel "$1" && return 0
+        runMenuOption "$1" || return $?
+        # Keep Choko's original decoration when there is no live list picker.
+        if [[ $LUCKY == 10 && -f /.choko/Choko_golden_BARS_bottom.png &&
+              /opt/capcom/assets/BARS_bottom.png -ef /opt/capcom/assets/gold/BARS_bottom.png ]]; then
+          mount --bind /.choko/Choko_golden_BARS_bottom.png /opt/capcom/assets/BARS_bottom.png || :
+        fi
+      }
+
+      cha_launch_boot_main() {
+        local index
+        cha_build_lists
+        for index in "${!_array_menu_lists_exec_paths[@]}"; do
+          if [[ ${_array_menu_lists_exec_paths[index]} == '""' ]]; then
+            cha_launch_boot_option "$index"
+            return $?
+          fi
+        done
+        cha_core_launch_main
+      }
+
+      # Function to show Choko Hack version and the button combos available while booting
+      showBootHelp () {
+        echo -e "\e[;H\e[1;35m${_var_menu_choko_ver# }\e[m"
+        if [ -f /opt/capcom/assets/controller.txt ]
+        then
+          echo -e "\n\e[1;30m[P1 Coin] + [P2 Coin] to exit USB Joystick Mode\e[m"
+        else
+          echo -e "\n\n\e[1;30m[P1 Start] + [P1 Coin] for Helper Menu\e[m"
+          echo -e "\e[1;30m[P2 Start] + [P2 Coin] for games list\e[m"
+        fi
+      }
+
+      # Booting with Choko Menu
+      : # Helper is shown only by explicit request.
+
+      cha_list_before() {
+        local entry=$1 anchor=$2 from=-1 to=-1 index name
+        for ((index=0;index<${#_array_menu_lists_exec_paths[@]};++index)); do
+          case "${_array_menu_lists_exec_paths[index]}" in
+            "$entry") from=$index;;
+            "$anchor") to=$index;;
+          esac
+        done
+        ((to>=0 && from>to)) || return 0
+        name=${_array_menu_lists_names[from]}
+        for ((index=from;index>to;--index)); do
+          _array_menu_lists_names[index]=${_array_menu_lists_names[index-1]}
+          _array_menu_lists_exec_paths[index]=${_array_menu_lists_exec_paths[index-1]}
+        done
+        _array_menu_lists_names[to]=$name
+        _array_menu_lists_exec_paths[to]=$entry
+      }
+
+      cha_mount_list_usb() {
+        local disk device
+        grep -q ' /mnt ' /proc/mounts && return 0
+        # The disk may appear before its partitions. Try again on the next boot poll.
+        while IFS= read -r disk; do
+          for device in "/dev/$disk"[1-9]* "/dev/$disk"; do
+            if [ -b "$device" ] && mount -o noatime "$device" /mnt 2>/dev/null; then
+              [ -n "$(find /mnt -mindepth 2 -maxdepth 2 -iname 'usb_exec.sh' -type f -print 2>/dev/null | head -n 1)" ] && return 0
+              [[ ${CHA_ALLOW_ROM_USB:-} == 1 && -n $(cha_list_rom_keys /mnt) ]] && return 0
+              umount /mnt || return 1
+            fi
+          done
+        done < <(cha_usb_list_disks)
+        return 1
+      }
+
+      cha_build_lists() {
+        local fallback=0 matched=-1 legacy_id usb_ready=no
+        _var_screen_columns=$(stty -F /dev/tty0 size | cut '-d ' -f2)
+        _var_screen_rows=$(stty -F /dev/tty0 size | cut '-d ' -f1)
+        _var_max_menu_rows_number=$((_var_screen_rows - 10))
+        fix_menu_width=8        # Add space for selection mark in menu list + border space
+        _var_menu_USB_number_of_lines=0
+        _array_menu_lists_names=()    # Array of Menu Options strings, like games lists
+        _array_menu_lists_exec_paths=()    # Array of Menu Options executable scripts
+        _cha_core_lists=(); _cha_core_files=(); _cha_core_dirs=(); _cha_core_modes=()
+        _cha_library_list_ids=()
+        _var_lenght_of_menu_lists_names=0
+        _var_selected_option=0
+        OIFS="$IFS"
+        IFS=$'\n'         # Make 'for' loops use entire lines
+
+        cha_mount_list_usb && usb_ready=yes
+
+        # Do not expand '*', '?' and '[' found in names of folders and files
+        set -f
+
+        # Get options from USB to display in menu
+        if [ "$usb_ready" = yes ]
+        then
+          # Look for usb_exec.sh
+          for _var_folder_with_usb_exec_script in $(find /mnt -mindepth 2 -maxdepth 2 -iname 'usb_exec.sh' -type f -print 2> /dev/null | sort -f)
+          do
+            _var_folder_only_has_usb_exec_script="Y"
+            _var_folder_with_usb_exec_script=${_var_folder_with_usb_exec_script%/usb_exec.sh}
+            # Look for folders with arcade archives or raw SNES ROMs.
+            for _var_folder_with_ROMs in $(find "${_var_folder_with_usb_exec_script}/roms" -mindepth 1 -maxdepth 1 -type d -print 2> /dev/null | sort -f)
+            do
+              if [ -n "$(find "$_var_folder_with_ROMs" -iname '*.zip' -type f -print 2> /dev/null | head -n 1)" ] ||
+                 cha_usb_has_raw_snes "$_var_folder_with_ROMs"
+              then
+                case "${_var_folder_with_ROMs##*/}" in
+                  # 'games??' logic from Choko Hack v11
+                  games[12][A-F])
+                    # Ignore, will look for 'games??.nfo' later
+                  ;;
+                  *)
+                    _var_folder_only_has_usb_exec_script="N"
+                    if [ ${#_array_menu_lists_names[@]} -lt $_var_max_menu_rows_number ]
+                    then
+                      # 'usb_exec.sh ROMS_FOLDER_NAME' logic from Choko Hack v12
+                      _var_folder_with_ROMs=${_var_folder_with_ROMs##*/}
+                      if cha_usb_list_hidden "$_var_folder_with_usb_exec_script" "$_var_folder_with_ROMs"; then continue; fi
+                      local usb_title
+                      usb_title=$(cha_usb_title "$_var_folder_with_usb_exec_script" "$_var_folder_with_ROMs")
+                      if [ $_var_screen_columns -lt $((fix_menu_width + ${#usb_title} + 8)) ]    # Count with "(USB) " added in menu listing + border
+                      then
+                        _array_menu_lists_names+=("$(printf '%.*s' $((_var_screen_columns - fix_menu_width - 13)) "$usb_title")(...)")
+                      else
+                        _array_menu_lists_names+=("$usb_title")
+                      fi
+                      _array_menu_lists_exec_paths+=("\"${_var_folder_with_usb_exec_script}/usb_exec.sh\" \"$_var_folder_with_ROMs\"")
+                      cha_core_register "${_array_menu_lists_exec_paths[-1]}" \
+                        "${_var_folder_with_usb_exec_script}/${_var_folder_with_ROMs}.txt" \
+                        "${_var_folder_with_usb_exec_script}/${_var_folder_with_ROMs}.cores.tsv" \
+                        "${_var_folder_with_usb_exec_script}/patches"
+                      # Add 6 for "(USB) "
+                      [ $((${#_array_menu_lists_names[-1]} + 6)) -gt "$_var_lenght_of_menu_lists_names" ] && _var_lenght_of_menu_lists_names=$((${#_array_menu_lists_names[-1]} + 6))
+                      ((++_var_menu_USB_number_of_lines))
+                    fi
+                  ;;
+                esac
+              fi
+            done
+
+            # Look for 'games??.nfo' from Choko Hack v11
+            for _var_NFO_files_with_names in $(find "$_var_folder_with_usb_exec_script" -maxdepth 1 -iname 'games??.nfo' -type f -print 2> /dev/null)
+            do
+              _var_folder_only_has_usb_exec_script="N"
+              if [ ${#_array_menu_lists_names[@]} -lt $_var_max_menu_rows_number ]
+              then
+                _array_menu_lists_names+=("$(head -n 1 "$_var_NFO_files_with_names")")
+                _array_menu_lists_exec_paths+=("\"${_var_NFO_files_with_names%nfo}sh\"")
+                if [ $_var_screen_columns -lt $((fix_menu_width + ${#_array_menu_lists_names[-1]} + 8)) ]    # Count with "(USB) " added in menu listing + border
+                then
+                  _array_menu_lists_names[-1]="$(printf '%.*s' $((_var_screen_columns - fix_menu_width - 13)) "${_array_menu_lists_names[-1]}")(...)"
+                fi
+                # Add 6 for "(USB) "
+                [ $((${#_array_menu_lists_names[-1]} + 6)) -gt "$_var_lenght_of_menu_lists_names" ] && _var_lenght_of_menu_lists_names=$((${#_array_menu_lists_names[-1]} + 6))
+                ((++_var_menu_USB_number_of_lines))
+              fi
+            done
+
+            # If only exists usb_exec.sh, use folder name as List Name
+            if [ "$_var_folder_only_has_usb_exec_script" = "Y" ] && [ ${#_array_menu_lists_names[@]} -lt $_var_max_menu_rows_number ]
+            then
+              _array_menu_lists_names+=("${_var_folder_with_usb_exec_script#/mnt/}")
+              _array_menu_lists_exec_paths+=("\"${_var_folder_with_usb_exec_script}/usb_exec.sh\"")
+              if [ $_var_screen_columns -lt $((fix_menu_width + ${#_array_menu_lists_names[-1]} + 8)) ]    # Count with "(USB) " added in menu listing + border
+              then
+                _array_menu_lists_names[-1]="$(printf '%.*s' $((_var_screen_columns - fix_menu_width - 13)) "${_array_menu_lists_names[-1]}")(...)"
+              fi
+              # Add 6 for "(USB) "
+              [ $((${#_array_menu_lists_names[-1]} + 6)) -gt "$_var_lenght_of_menu_lists_names" ] && _var_lenght_of_menu_lists_names=$((${#_array_menu_lists_names[-1]} + 6))
+              ((++_var_menu_USB_number_of_lines))
+            fi
+          done
+          if ((${#_array_menu_lists_names[@]} == 0)) && [[ ${CHA_ALLOW_ROM_USB:-} != 1 ]]; then umount /mnt 2>/dev/null; fi
+        fi
+
+        # Launch the active internal Capcom catalogue, which owners can change.
+        _array_menu_lists_names+=("$(cha_core_main_title)")
+        _array_menu_lists_exec_paths+=("\"\"")
+        cha_core_register '""' /opt/capcom/assets/games.txt "$CHA_MAIN_CORE_FILE" /.choko/patches
+        [ "${#_array_menu_lists_names[-1]}" -gt "$_var_lenght_of_menu_lists_names" ] && _var_lenght_of_menu_lists_names=${#_array_menu_lists_names[-1]}
+
+        # Look for menu options in /.choko
+        for _var_folder_with_ROMs in $(find /usr/share/roms -mindepth 1 -maxdepth 1 -type d -print 2> /dev/null | sort -f)
+        do
+          if [ ${#_array_menu_lists_names[@]} -le $_var_max_menu_rows_number ] && [ -n "$(find "$_var_folder_with_ROMs" -iname '*.zip' -type f -print 2> /dev/null | head -n 1)" ]
+          then
+            case "${_var_folder_with_ROMs##*/}" in
+              # 'games??' logic from Choko Hack v11
+              games[12][A-F])
+                # Ignore, will look for '/.choko/games??.nfo' later
+              ;;
+              *)
+                # 'usb_exec.sh ROMS_FOLDER_NAME' logic from Choko Hack v12
+                _var_folder_with_ROMs=${_var_folder_with_ROMs##*/}
+                legacy_id=$(cha_library_legacy_id "$_var_folder_with_ROMs")
+                if cha_library_list_deleted "$legacy_id" ||
+                   { [[ $(cha_library_title "$legacy_id") ]] && [[ ! $(cha_library_catalogue "$legacy_id") ]]; }; then
+                  continue
+                fi
+                if [ $_var_screen_columns -lt $((fix_menu_width + ${#_var_folder_with_ROMs})) ]
+                then
+                  _array_menu_lists_names+=("$(printf '%.*s' $((_var_screen_columns - fix_menu_width - 13)) "$_var_folder_with_ROMs")(...)")
+                else
+                  _array_menu_lists_names+=("$_var_folder_with_ROMs")
+                fi
+                _array_menu_lists_exec_paths+=("\"/.choko/usb_exec.sh\" \"$_var_folder_with_ROMs\"")
+                cha_core_register "${_array_menu_lists_exec_paths[-1]}" \
+                  "/.choko/${_var_folder_with_ROMs}.txt" "/.choko/${_var_folder_with_ROMs}.cores.tsv" /.choko/patches
+                [ "${#_array_menu_lists_names[-1]}" -gt "$_var_lenght_of_menu_lists_names" ] && _var_lenght_of_menu_lists_names=${#_array_menu_lists_names[-1]}
+              ;;
+            esac
+          fi
+        done
+        # Look for '/.choko/*.nfo'
+        for _var_NFO_files_with_names in $(find /.choko -maxdepth 1 -iname '*.nfo' -type f -print 2> /dev/null | sort -f)
+        do
+          if [ ${#_array_menu_lists_names[@]} -le $_var_max_menu_rows_number ]
+          then
+            _array_menu_lists_names+=("$(head -n 1 "$_var_NFO_files_with_names")")
+            _array_menu_lists_exec_paths+=("\"${_var_NFO_files_with_names%nfo}sh\"")
+            cha_core_register_launcher "${_array_menu_lists_exec_paths[-1]}" "${_var_NFO_files_with_names%.nfo}.core-list"
+            if [ $_var_screen_columns -lt $((fix_menu_width + ${#_array_menu_lists_names[-1]})) ]
+            then
+              _array_menu_lists_names[-1]="$(printf '%.*s' $((_var_screen_columns - fix_menu_width - 13)) "${_array_menu_lists_names[-1]}")(...)"
+            fi
+            [ "${#_array_menu_lists_names[-1]}" -gt "$_var_lenght_of_menu_lists_names" ] && _var_lenght_of_menu_lists_names=${#_array_menu_lists_names[-1]}
+          fi
+        done
+
+        set +f
+        cha_library_append_menu
+        if [ ${#_array_menu_lists_names[@]} -gt $_var_max_menu_rows_number ]
+        then
+          _array_menu_lists_names+=("*** Too many lines, some games lists were ignored ***")
+          _array_menu_lists_exec_paths+=("\$(exit 202)")   # Stay in Choko Menu
+          [ "${#_array_menu_lists_names[-1]}" -gt "$_var_lenght_of_menu_lists_names" ] && _var_lenght_of_menu_lists_names=${#_array_menu_lists_names[-1]}
+        fi
+
+        set +f
+        IFS="$OIFS"
+        cha_list_before '"/.choko/cha-original.sh"' '""'
+        cha_list_before '"/.choko/sf3-normal.sh"' '"/.choko/sf3-buffer.sh"'
+        i=0
+        # Compare ids of menu options with saved menu default option
+        while [ $i -lt ${#_array_menu_lists_exec_paths[@]} ]
+        do
+          getMenuOptionId "${_array_menu_lists_exec_paths[$i]}"
+          [ "${_array_menu_lists_exec_paths[$i]}" = '""' ] && fallback=$i
+          [ "$_var_menu_default_option" = "$_var_menu_option_id" ] && matched=$i
+          ((++i))
+        done
+        _var_selected_option=$((matched>=0 ? matched : fallback))
+        if [[ -n ${_cha_usb_rescan_selection:-} ]]; then
+          for i in "${!_array_menu_lists_exec_paths[@]}"; do
+            if [[ ${_array_menu_lists_exec_paths[$i]} == "$_cha_usb_rescan_selection" ]]; then
+              _var_selected_option=$i
+              break
+            fi
+          done
+          _cha_usb_rescan_selection=
+        fi
+
+        return 0
+      }
+
+      # Start building menu and repeat if needed
+      _var_exit_request_code=202
+      _var_stop_countdown="$_var_stop_countdown_default"
+      _cha_boot_input_checked=0
+      _cha_usb_late_rescan=0
+      _var_Golden_UI_already_set="N"
+      # readjoysticks -b reports D, E, F, A, B, C, Start, Coin per panel.
+      _cha_usb_update_buttons=0001110000000000
+      while [ $_var_exit_request_code -eq 202 ]
+      do
+        _var_pressed_buttons=$(readjoysticks j1 j2 -b)
+
+        # This countdown only reads shortcuts. USB is handled at list launch.
+        _var_countdown=0
+        if [ "$_cha_boot_input_checked" = 0 ]
+        then
+          _cha_boot_input_checked=1
+          [ "$_cha_skip_list" = On ] || _var_countdown=$_var_wait_for_USB_countdown
+        fi
+        until [[ "$_var_pressed_buttons" = ??????11???????? ]] || [[ "$_var_pressed_buttons" = ??????????????11 ]] || [[ "$_var_pressed_buttons" = "$_cha_usb_update_buttons" ]] || [ $_var_countdown -eq 0 ] || [ "$_var_pressed_buttons" = "1000000010000000" ] || [ "$_var_pressed_buttons" = "0000001000000010" ] || { [ "$_var_pressed_buttons" = "0000000100000001" ] && [ -f /etc/init.d/S20joystick ]; }
+        do
+          ((_var_countdown--))
+          sleep 1
+          _var_pressed_buttons=$(readjoysticks j1 j2 -b)
+        done
+        echo -ne "\r\e[K"
+
+        case "$_var_pressed_buttons" in
+          ??????11????????) _cha_route=helper;_cha_auto_attempted=1;_var_pressed_buttons=0000000000000000;;
+          ??????????????11) _cha_route=lists;_cha_auto_attempted=1;_var_pressed_buttons=0000000000000000;;
+          0000001000000010) _cha_route=settings;_cha_auto_attempted=1;_var_pressed_buttons=0000000000000000;;
+          "$_cha_usb_update_buttons") _cha_route=usb_update;_cha_auto_attempted=1;;
+        esac
+        if [ "$_cha_route" = helper ] || [ "$_cha_route" = settings ] || [ "$_cha_route" = lists ] || [ "$_cha_route" = usb_update ];then
+          # A held boot combination overrides a remembered manual joystick mode.
+          if [ -f /opt/capcom/assets/controller.txt ] || [ -f /run/cha-auto-joystick ];then
+            rm -f /opt/capcom/assets/controller.txt /run/cha-auto-joystick
+            /etc/init.d/S20joystick stop >/dev/null 2>&1
+            /etc/init.d/S11chokopoweroff start
+          fi
+        fi
+        if [ "$_cha_auto_attempted" = 0 ] && [ ! -f /opt/capcom/assets/controller.txt ];then
+          _cha_auto_attempted=1
+          cha_auto_joystick || :
+        fi
+
+        # Exit USB Joystick Mode and continue in Arcade Mode, no reboot needed (S20joystick switches the USB port back to host mode)
+        if [ "$_var_pressed_buttons" = "0000000100000001" ] && [ -f /etc/init.d/S20joystick ] && { [ -f "/opt/capcom/assets/controller.txt" ] || [ -f /run/cha-auto-joystick ]; }
+        then
+          echo -e "\nStarting Arcade Mode..."
+          rm -f /opt/capcom/assets/controller.txt /run/cha-auto-joystick
+          _cha_auto_attempted=1
+          sync
+          /etc/init.d/S20joystick stop > /dev/null 2>&1
+          # Wait for buttons to be released, or USB Joystick Mode would start again
+          while [ "$(readjoysticks j1 j2 -b)" != "0000000000000000" ]
+          do
+            sleep 1
+          done
+          echo -ne "\e[1;1H\e[m\ec"
+          # Safe reboot and shutdown button combos are not started when booting in USB Joystick Mode (S11chokopoweroff never starts them twice)
+          /etc/init.d/S11chokopoweroff start
+          : # Helper is shown only by explicit request.
+          # The USB drive is only detected after the USB port is back in host mode, wait for it again
+          _cha_boot_input_checked=0
+          _cha_boot_lists_waited=0
+          continue
+        fi
+
+        # Enter PC joystick mode only through automatic detection or the
+        # explicit Helper Menu option. Both Coin is no longer an entry key.
+
+        # USB Joystick Mode
+        if [ -f "/opt/capcom/assets/controller.txt" ] || [ -f /run/cha-auto-joystick ]
+        then
+          # Make sure S20joystick exists and runs
+          if ! cha_joystick_running
+          then
+            if [ ! -x /etc/init.d/S20joystick ]
+            then
+              cp /.choko/S20joystick.choko /etc/init.d/S20joystick
+              chmod 755 /etc/init.d/S20joystick
+            fi
+            /etc/init.d/S20joystick restart > /dev/null 2>&1
+            sleep 2
+          fi
+          if [ "$_var_persistent_Joystick_Mode" != "Yes" ]
+          then
+            # USB Joystick Mode ends by unplugging the cable, so write the change now
+            rm -f /opt/capcom/assets/controller.txt
+            sync
+          fi
+          touch /tmp/donotruncapcom
+          echo -e "\e[1;1H\e[m\ecUSB Joystick Mode ready and running!"
+          _var_exit_request_code=0
+          continue
+        fi
+
+        if [ "$_cha_route" = auto ] && ! cha_enabled launcher;then _cha_route=helper;fi
+        case "$_cha_route" in
+          helper|settings)
+            _cha_auto_attempted=1
+            if [ "$_cha_route" = helper ];then cha_boot_helper;else cha_preferences_menu;fi
+            _cha_result=$?
+            case "$_cha_result" in
+              0) _cha_route=default;;
+              10) _cha_route=settings;continue;;
+              20) _cha_route=lists;_cha_usb_late_rescan=0;;
+              40) touch /run/cha-diagnostic-mode && _cha_route=lists || _cha_route=default;;
+              47) _var_exit_request_code=0;break;;
+              30) _cha_route=default;touch /opt/capcom/assets/controller.txt; /etc/init.d/S11chokopoweroff stoplistener;continue;;
+              200|201) _var_exit_request_code=$_cha_result;break;;
+              *) _cha_route=helper;continue;;
+            esac
+            ;;
+        esac
+
+        # Golden UI is chosen only once, not every time we go back to Choko Menu
+        if [ "$_var_Golden_UI_already_set" = "N" ]
+        then
+          _var_Golden_UI_already_set="Y"
+          export LUCKY="0"
+          if [ -f /opt/capcom/assets/gold/bg.png ]
+          then
+            if [ "$_var_Golden_UI_easter_egg" = "random" ]
+            then
+              export LUCKY=$((RANDOM % 50))   # 1/50 chance of getting Golden UI
+            elif [ "$_var_Golden_UI_easter_egg" = "always" ]
+            then
+              export LUCKY="10"
+            fi
+            if [ "$LUCKY" = "10" ]
+            then
+              for _var_file_to_mount in /opt/capcom/assets/gold/*.png
+              do
+                mount --bind "$_var_file_to_mount" "${_var_file_to_mount/\/gold/}"
+              done
+            fi
+          fi
+        fi
+
+        if [[ $_cha_route == usb_update ]]; then
+          _cha_route=auto
+          _cha_boot_lists_waited=1
+          if cha_boot_usb_update; then
+            _cha_result=0
+          else
+            _cha_result=$?
+          fi
+          case $_cha_result in
+            200|201) _var_exit_request_code=$_cha_result; break;;
+            202|0) cha_launch_boot_main; _var_exit_request_code=0; continue;;
+          esac
+        fi
+
+        cha_wait_for_boot_lists "$_cha_route"
+        if [ "$_cha_route" = auto ] && [ "$_cha_skip_list" = Off ];then
+          cha_build_lists
+          if [ "${#_array_menu_lists_names[@]}" -gt 1 ];then
+            _cha_route=normal_lists
+          else
+            _cha_route=default
+          fi
+        fi
+        if [ "$_cha_route" = auto ] || [ "$_cha_route" = default ];then
+          case "$_var_menu_default_option" in none|__) cha_launch_boot_main;_var_exit_request_code=0;continue;; esac
+        fi
+        cha_build_lists
+        if [ "$_cha_route" = auto ] || [ "$_cha_route" = default ];then
+          cha_launch_boot_option "$_var_selected_option"
+          _var_exit_request_code=$?
+          [ "$_var_exit_request_code" != 202 ] || _cha_route=helper
+          cd /
+          continue
+        fi
+        if [ "$_cha_route" = lists ];then _var_stop_countdown=Y;else _var_stop_countdown=$_var_stop_countdown_default;fi
+        if [ ${#_array_menu_lists_names[@]} -gt 1 ] || [ "$_cha_route" = lists ]
+        then
+          if [ "$_cha_route" != lists ] && [ $_var_menu_USB_number_of_lines -eq 1 ] && [ ${#_array_menu_lists_names[@]} -eq 2 ] && [ ! -f /tmp/autorunUSBoff ]
+          then
+            # If there is only one option to run from USB (and official list), run it...
+            touch /tmp/autorunUSBoff  # ... but only run once
+            echo "Automatically selected: ${_array_menu_lists_names[0]}"
+            cha_launch_boot_option 0
+            _var_exit_request_code=$?
+            cd /
+          else
+
+            _var_back_option=${#_array_menu_lists_names[@]}
+            _array_menu_lists_names+=(Back)
+            _array_menu_lists_exec_paths+=('cha-back')
+
+            TopLeftCorner='\e[12mI'
+            TopRightCorner=';\e[10m'
+            HorizontalBar='M'
+            VerticalBar='\e[12m:\e[10m'
+            BottomLeftCorner='\e[12mH'
+            BottomRighCorner='<\e[10m'
+
+            BorderColor='\e[1;94m'
+            OptionColor='\e[1;93m'
+            # OptionColorB='\e[1;37m'
+            CountdownColor='\e[1;95m'
+
+            # Position of top left corner of menu
+            _var_menu_top_row=$((_var_screen_rows / 2 + 1))
+            if [ ${#_array_menu_lists_names[@]} -gt $((_var_menu_top_row - 5)) ]
+            then
+              _var_menu_top_row=$((_var_screen_rows - ${#_array_menu_lists_names[@]} - 5))
+            fi
+            _var_menu_left_column=$(( (_var_screen_columns - fix_menu_width - _var_lenght_of_menu_lists_names ) / 2 ))
+
+            # Check screen size and display menu background for Choko Menu
+            _var_screen_resolution=$(fbset | sed '2q;d'); _var_screen_resolution=${_var_screen_resolution#*'"'}; _var_screen_resolution=${_var_screen_resolution%'-'*}
+            echo -ne "\e[1;1H\e[m\ec"
+            [ -f "/.choko/choko-${_var_screen_resolution}.rgba" ] && cat "/.choko/choko-${_var_screen_resolution}.rgba" > /dev/fb0
+
+            # Start drawing the menu
+            showChokoMenu
+
+            if [ "$_cha_route" = lists ];then
+              _var_countdown=1
+            else
+              _var_countdown=$_var_wait_in_menu_countdown
+              [ "$_var_countdown" -gt 0 ] || _var_countdown=1
+            fi
+            _var_countdown_coord_X=$((_var_screen_columns / 2))
+            _var_countdown_coord_Y=$((_var_menu_top_row + ${#_array_menu_lists_names[@]} + 3))
+            if [ "$_var_stop_countdown" = "N" ]
+            then
+              # Always show 2 digits in _var_countdown
+              if [ $_var_countdown -gt 9 ]
+              then
+                echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor${_var_countdown}"
+              else
+                echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H${CountdownColor}0${_var_countdown}"
+              fi
+            fi
+
+            # Read joystick
+            while [ $_var_countdown -gt 0 ]
+            do
+              case "$(readjoysticks j1)" in
+                U)
+                  [ "$_var_stop_countdown" = "N" ] && _var_stop_countdown="Y" && echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor$BorderColor\e[12m$HorizontalBar$HorizontalBar\e[m"
+                  updateChokoMenu $((_var_selected_option--))
+                  [ $_var_selected_option -lt 0 ] && _var_selected_option=$((${#_array_menu_lists_names[@]} - 1))
+                  updateChokoMenu $_var_selected_option
+                ;;
+                L)
+                  [ "$_var_stop_countdown" = "N" ] && _var_stop_countdown="Y" && echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor$BorderColor\e[12m$HorizontalBar$HorizontalBar\e[m"
+                  _var_old_selected_option=$_var_selected_option
+                  [ $((_var_selected_option-=5)) -lt 0 ] && _var_selected_option=$((${#_array_menu_lists_names[@]} - 1))
+                  updateChokoMenu $_var_old_selected_option
+                  updateChokoMenu $_var_selected_option
+                ;;
+                D)
+                  [ "$_var_stop_countdown" = "N" ] && _var_stop_countdown="Y" && echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor$BorderColor\e[12m$HorizontalBar$HorizontalBar\e[m"
+                  updateChokoMenu $((_var_selected_option++))
+                  [ $_var_selected_option -ge ${#_array_menu_lists_names[@]} ] && _var_selected_option=0
+                  updateChokoMenu $_var_selected_option
+                ;;
+                R)
+                  [ "$_var_stop_countdown" = "N" ] && _var_stop_countdown="Y" && echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor$BorderColor\e[12m$HorizontalBar$HorizontalBar\e[m"
+                  _var_old_selected_option=$_var_selected_option
+                  [ $((_var_selected_option+=5)) -ge ${#_array_menu_lists_names[@]} ] && _var_selected_option=0
+                  updateChokoMenu $_var_old_selected_option
+                  updateChokoMenu $_var_selected_option
+                ;;
+                6)
+                  if [ "$_var_selected_option" = "$_var_back_option" ]; then continue; fi
+                  [ "$_var_stop_countdown" = "N" ] && _var_stop_countdown="Y" && echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor$BorderColor\e[12m$HorizontalBar$HorizontalBar\e[m"
+                  # P1 Start button: set default option
+                  # Save id of menu option (special chars replaced with underscore) as menu default option
+                  getMenuOptionId "${_array_menu_lists_exec_paths[$_var_selected_option]}"
+                  _var_menu_default_option="$_var_menu_option_id"
+                  _cha_default_id=$_var_menu_default_option;cha_save_settings
+                  echo -ne "\e[1;1H\e[m\ec"
+                  echo -e "\e[1;93mSaved as default option:\e[m ${_array_menu_lists_names[$_var_selected_option]}"
+                  sleep 2
+                  continue 2
+                ;;
+                7)
+                  [ "$_var_stop_countdown" = "N" ] && _var_stop_countdown="Y" && echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor$BorderColor\e[12m$HorizontalBar$HorizontalBar\e[m"
+                  # P1 Coin button: reset default option
+                  _var_menu_default_option="none"
+                  _cha_default_id=$_var_menu_default_option;cha_save_settings
+                  echo -ne "\e[1;1H\e[m\ec"
+                  echo -e "\e[1;93mDefault option was reset.\e[m"
+                  sleep 2
+                  continue 2
+                ;;
+                0|1|2|3|4|5)
+                  if [ "$_var_selected_option" = "$_var_back_option" ]; then
+                    cha_wait_release || :
+                    _cha_route=helper
+                    _var_exit_request_code=202
+                    continue 2
+                  fi
+                  _var_countdown=0
+                ;;
+                *)
+                  if [[ $_cha_route == lists && $_var_menu_USB_number_of_lines == 0 && $_cha_usb_late_rescan == 0 ]] &&
+                     cha_mount_list_usb; then
+                    _cha_usb_late_rescan=1
+                    _cha_usb_rescan_selection=${_array_menu_lists_exec_paths[$_var_selected_option]}
+                    continue 2
+                  fi
+                  if [ "$_var_stop_countdown" = "N" ]
+                  then
+                    # Always show 2 digits in _var_countdown
+                    if [ $((--_var_countdown)) -gt 9 ]
+                    then
+                      echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H$CountdownColor${_var_countdown}"
+                    else
+                      echo -ne "\e[${_var_countdown_coord_Y};${_var_countdown_coord_X}H${CountdownColor}0${_var_countdown}"
+                    fi
+                  fi
+                ;;
+              esac
+            done
+
+            # Avoid that an automatically selected option runs again automatically
+            _var_stop_countdown="Y"
+            # Put text cursor in top left corner of screen and clear the screen leaving Choko
+            echo -ne "\e[1;1H\e[m\ec"
+            [ -f "/.choko/choko-${_var_screen_resolution}.rgba" ] && cat "/.choko/choko-${_var_screen_resolution}.rgba" > /dev/fb0
+            # Load selected option
+            echo "Selected: ${_array_menu_lists_names[$_var_selected_option]}"
+            cha_launch_boot_option $_var_selected_option
+            _var_exit_request_code=$?
+            cd /
+          fi
+        else
+          cha_launch_boot_main
+          _var_exit_request_code=0
+        fi
+      done
+
+      cd /
+      printf '\033[0m\033[H\033[2J\033[?25l'
+      /opt/capcom/cha-clear-display >/dev/null 2>&1 || :
+      case "$_var_exit_request_code" in
+        200)
+          touch /tmp/donotruncapcom
+          /etc/init.d/S11chokopoweroff rebootnow
+        ;;
+        201)
+          touch /tmp/donotruncapcom
+          /etc/init.d/S11chokopoweroff poweroffnow
+        ;;
+      esac
+    fi
+  fi
+} > /dev/tty0
+# ^This redirects text output to be visible on screen
+
+stop() {
+  if [ -f /opt/capcom/assets/manifest.txt ] || [ -f /.choko/runafterupdate ]
+  then
+    fixfstab
+    if bootWritable
+    then
+      # Make sure official firmware update does not stop us from loading scripts from USB
+      if [ -f /etc/init.d/S20joystick ] || [ -f /opt/capcom/updater2 ]
+      then
+        cp /.choko/sun8i-h3-orangepi-pc.dtb /boot/sun8i-h3-orangepi-pc.dtb
+      fi
+      [ "$_var_wanted_screen_resolution" = "720p" ] && cp /.choko/720p.boot.scr /boot/boot.scr
+      sync
+    fi
+    [ -f /opt/capcom/assets/manifest.txt ] && cp /opt/capcom/assets/manifest.txt /opt/capcom/assets/manifest.txt.backup
+  fi
+} > /dev/tty0
+# ^This redirects text output to be visible on screen
+
+case "$1" in
+  start|stop)
+    "$1"
+  ;;
+  reload|restart)
+    echo "S20usbcheck: What am I supposed to do?"
+  ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|reload}" > /dev/tty0
+    exit 1
+  ;;
+esac

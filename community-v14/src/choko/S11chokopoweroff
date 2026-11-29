@@ -1,0 +1,135 @@
+#!/bin/sh
+
+# /etc/init.d/S11chokopoweroff
+# Choko Hack v13.3.0
+
+clear_shutdown_display() {
+  # SDL can expose the console framebuffer again when the carousel exits.
+  /opt/capcom/cha-clear-display >/dev/null 2>&1 || :
+}
+
+killallmf() {
+  # Stop the frontend independently of its game/SDL shutdown path. Routine
+  # restart/shutdown must not request SIGQUIT crash dumps or wait 20 seconds.
+  trap "" 1 2 3 6 15
+  mkdir -p /opt/capcom/diagnostics
+  read -r _cha_uptime _cha_rest < /proc/uptime
+  [ ! -f /run/cha-diagnostic-mode ] || printf '%s %s requested\n' "$_cha_uptime" "$1" >> /opt/capcom/diagnostics/power-events.log
+  clear_shutdown_display
+  kill -15 -1
+  _var_time_waiting=0
+  while [ -n "$(pidof capcom fbneo)" ] && [ "$_var_time_waiting" -lt 2 ]
+  do
+    sleep 1
+    _var_time_waiting=$((_var_time_waiting + 1))
+  done
+  if [ -n "$(pidof capcom fbneo)" ]; then
+    [ ! -f /run/cha-diagnostic-mode ] || printf '%s: frontend did not exit; terminating it now\n' "$1" >> /opt/capcom/diagnostics/power-events.log
+    killall -q -9 capcom fbneo
+  fi
+  clear_shutdown_display
+  sync
+}
+
+safeumount() {
+  sync
+  while [ -n "$(pidof sync)" ]
+  do
+    sleep 1
+  done
+  if [ -e /dev/sda1 ] || [ -e /dev/sda ]
+  then
+    _var_time_waiting=0
+    until [ $(grep -c /dev/sda /proc/mounts) -eq 0 ]
+    do
+      if [ $_var_time_waiting -lt 10 ]
+      then
+        grep /dev/sda /proc/mounts | cut -f2 -d" " | sort -r | xargs umount
+      elif [ $_var_time_waiting -lt 20 ]
+      then
+        # USB drive is not responding, detach it anyway
+        grep /dev/sda /proc/mounts | cut -f2 -d" " | sort -r | xargs umount -l
+      else
+        break
+      fi
+      sleep 1
+      _var_time_waiting=$((_var_time_waiting + 1))
+    done
+  fi
+}
+
+rebootnow() {
+  touch /tmp/donotruncapcom
+  if [ -f /run/cha-fel-reboot ]; then
+    rm -f /run/cha-fel-reboot
+    printf '%s\n' 'Rebooting into FEL Mode' > /tmp/CHAshutdownMSG.txt
+  else
+    printf '%s\n' 'Rebooting' > /tmp/CHAshutdownMSG.txt
+  fi
+  killallmf reboot
+  /usr/sbin/reboot
+}
+
+poweroffnow() {
+  touch /tmp/donotruncapcom
+  if [ "${1:-safe}" = hard ]; then
+    printf '%s\n' 'Shutting down' > /tmp/CHAshutdownMSG.txt
+  else
+    printf '%s\n' 'It is safe to power down now.' > /tmp/CHAshutdownMSG.txt
+  fi
+  killallmf poweroff
+  /usr/sbin/poweroff
+}
+
+hardpoweroffnow() { poweroffnow hard; }
+
+# PID of the background process reading the safe reboot/shutdown button combos
+_var_listener_pid_file=/tmp/S11chokopoweroff.pid
+
+# Return true if the button combos listener is running
+listenerrunning() {
+  [ -f "$_var_listener_pid_file" ] && grep -Eq 'S11chokopoweroff|cha-system-hotkeys' "/proc/$(cat "$_var_listener_pid_file")/cmdline" 2> /dev/null
+}
+
+start() {
+  # The background reader is independent of Capcom/SDL. Do not intercept
+  # controls while the CHA is serving as a PC joystick.
+  if [ ! -f /opt/capcom/assets/controller.txt ] && [ ! -f /run/cha-auto-joystick ] && ! listenerrunning
+  then
+    [ -x /opt/capcom/cha-system-hotkeys ] || return 1
+    mkdir -p /opt/capcom/diagnostics || return 1
+    /opt/capcom/cha-system-hotkeys >/dev/null 2>&1 &
+    echo $! > "$_var_listener_pid_file"
+  fi
+}
+
+# Stop reading the button combos (when starting USB Joystick Mode the buttons are for the PC)
+stoplistener() {
+  listenerrunning && kill "$(cat "$_var_listener_pid_file")"
+  rm -f "$_var_listener_pid_file"
+}
+
+stop() {
+  # Also cover shutdown initiated directly through init.
+  printf '\033[H\033[2J\033[?25l'
+  clear_shutdown_display
+  safeumount
+  if [ -f /tmp/CHAshutdownMSG.txt ]; then
+    printf '\n%s\n' "$(cat /tmp/CHAshutdownMSG.txt)"
+    rm -f /tmp/CHAshutdownMSG.txt
+  fi
+} > /dev/tty0
+# ^This redirects text output to be visible on screen
+
+case "$1" in
+  start|stop|rebootnow|poweroffnow|hardpoweroffnow|stoplistener)
+    "$1"
+  ;;
+  reload|restart)
+    echo "S11chokopoweroff: What am I supposed to do?"
+  ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|reload|rebootnow|poweroffnow|hardpoweroffnow|stoplistener}" > /dev/tty0
+    exit 1
+  ;;
+esac
