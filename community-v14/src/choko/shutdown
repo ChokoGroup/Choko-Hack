@@ -1,0 +1,12 @@
+#!/bin/sh
+# Capcom's power button uses /sbin/shutdown -h now. /sbin links to /usr/sbin.
+# Route the supported immediate actions through Choko's established safe stop.
+case "$*" in
+  '-h now'|'-P now'|'-h 0'|'-P 0'|now|0|'') action=hardpoweroffnow;;
+  '-r now'|'-r 0') action=rebootnow;;
+  *) printf '%s\n' 'Supported: shutdown -h now or shutdown -r now' >&2;exit 2;;
+esac
+mkdir -p /opt/capcom/diagnostics
+read -r uptime rest < /proc/uptime
+[ ! -f /run/cha-diagnostic-mode ] || printf '[uptime %s] native shutdown request -> %s\n' "$uptime" "$action" >> /opt/capcom/diagnostics/power-events.log
+exec /etc/init.d/S11chokopoweroff "$action"

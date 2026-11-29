@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-24",
+  "version": "0.1.0-source-preview",
+  "source_only_public_release": true,
+  "upstream_revision": "a79dfe9047e7fec58808aefe48ad2bf499c7af11",
+  "source_archive_sha256": "ed988a94a83ac67c2f8afa89dd7d444e61dc2f47ab9e4c75d8c90a46ce779975",
+  "public_target_package_sha256": "97017bbefac6556df27f3416a66433e2ec58d5a81a7c9a183cbb0117a2ac2dff",
+  "compiler": "arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "private_test_build_sha256": "80646bf038df2afe20da27e441b4263dae2b4339f0831e530e6c0ceb97752f3d",
+  "private_test_build_bytes": 619120,
+  "required_glibc_versions": [
+    "2.4",
+    "2.7"
+  ],
+  "needed_libraries": [
+    "libm.so.6",
+    "libc.so.6",
+    "ld-linux-armhf.so.3"
+  ],
+  "adapter_boundary_tests": "passed",
+  "source_package_exclusion_test": "passed",
+  "arm_vm_smoke_tests_passed": 11,
+  "arm_vm_smoke_tests_total": 11,
+  "dkc_extended_frames": 7200,
+  "dkc_extended_state_roundtrip": "passed",
+  "public_recipe_hardware_retest": "pending",
+  "binary_distribution_licensing_cleared": false,
+  "capcom_files_required_for_build": false,
+  "on_device_recipe_vm": {
+    "compiler": "Debian GCC 8.3.0-6 armhf",
+    "test_method": "ARM compiler and linker executed under QEMU in a temporary Debian toolchain root; downloads supplied from checksum-verified pinned files",
+    "test_build_sha256": "d68ccb91e2ca18b50aced791e8f3bf76312859e6e2805d3ad0dd2b4fbd1ac745",
+    "test_build_bytes": 586920,
+    "required_glibc_versions": ["2.4", "2.7"],
+    "needed_libraries": ["libm.so.6", "libc.so.6"],
+    "launch_video_audio_state_checks_passed": 11,
+    "dkc_scripted_frames": 7200,
+    "dkc_raw_per_game_route": "passed",
+    "on_device_build_and_playtest": "pending"
+  }
+}

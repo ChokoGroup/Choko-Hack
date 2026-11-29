@@ -1,0 +1,19 @@
+[cores]
+fbneo=/opt/capcom/core-router/fbneo.so
+cps3=/opt/capcom/core-router/cps3.so
+
+[routes]
+default=fbneo
+# Uncomment when the user's CPS-3 build and matching ROM are present.
+# sfiii3.zip=cps3
+
+[roms]
+# Point to the local compatible archive if the CPS-3 core needs a different set.
+# sfiii3.zip=/opt/capcom/sf3-test/sfiii3.zip
+
+[save_dirs]
+cps3=/opt/capcom/core-router/state-cps3
+
+[options:sfiii3.zip]
+fbalpha2012_cps3_frameskip=1
+fbalpha2012_cps3_samplerate=44100
