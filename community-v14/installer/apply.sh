@@ -87,7 +87,7 @@ install_files() {
     done < "$work/manifest"
     sync
     while IFS='|' read -r rel original installed; do
-        if [ "$route" = upgrade ] && [ "$rel" = "$startup" ]; then
+        if [ "$patch_fel" = yes ] && [ "$rel" = "$startup" ]; then
             fel_enable "$backup" || return "$?"
         fi
         put_file "$work/payload/$rel" "$root/$rel" || return 1
@@ -104,6 +104,7 @@ run_install() (
     startup=etc/init.d/S20usbcheck
     settings=.choko/boot-settings.conf
     backup="$root/.cha-v14-backup"
+    patch_fel=no
 
     if [ "$route" = undo ] || [ "$route" = verify-undo ]; then
         [ ! -L "$backup" ] && [ -f "$backup/inventory" ] &&
@@ -162,7 +163,12 @@ run_install() (
             [ "$(digest "$work/normalized")" = "$upstream_sha" ] || {
                 echo 'The existing startup is outside the v13.3.0 upgrade path.'; return 1;
             }
-            fel_preflight || return 1
+            if [ "${5:-MMC}" = SD ]; then
+                cha_boot_matches_root && [ "$cha_media" = SD ] || return 1
+            else
+                fel_preflight || return 1
+                patch_fel=yes
+            fi
             if [ ! -e "$root/$settings" ]; then
                 mkdir -p "$work/payload/.choko" || return 1
                 awk -v mode=config -f "$work/legacy-settings.awk" "$root/$startup" > "$work/payload/$settings" || return 1
@@ -185,7 +191,7 @@ run_install() (
         printf '%s\n' installed > "$backup/status" || install_result=1
     fi
     if [ "$install_result" -ne 0 ]; then
-        if [ "$route" = upgrade ] && [ "$install_result" -ne 2 ]; then
+        if [ "$patch_fel" = yes ] && [ "$install_result" -ne 2 ]; then
             fel_undo "$backup" || install_result=2
         fi
         if restore_files verify && restore_files apply; then
@@ -196,5 +202,5 @@ run_install() (
         return "$install_result"
     fi
     sync
-    printf 'CHA Community Update v%s installed.\n' "${CHA_RELEASE:-14.1.2}"
+    printf 'CHA Community Update v%s installed.\n' "${CHA_RELEASE:-14.1.3}"
 )

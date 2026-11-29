@@ -1,3 +1,9 @@
+# v14.1.3
+
+- The USB updater supports the running SD installation and checks that its Linux root and boot partition are on the same disk before applying changes.
+- Game imports and exports use the running installation for internal storage, including when Choko is running from SD.
+- eMMC software FEL verifies the loader on the running disk and checks for an SD card that could boot first. SD software FEL and SD partition expansion are reserved for hardware validation.
+
 # v14.1.2
 
 - Back up one internal game list or all supported internal lists with **Helper → Tools → Export games to USB**. Exports include ROMs, support files, artwork, music, tags, core options and assigned custom cores. Use **Import game list from USB** to restore a pack.

@@ -6,7 +6,7 @@ run_refresh() (
     inventory="$backup/inventory"
     current_version=$(cat "$root/.choko/community-version" 2>/dev/null) || return 1
     case "$current_version" in
-        14.0.0|14.1.0|14.1.1|"${CHA_RELEASE:-14.1.2}") ;;
+        14.0.0|14.1.0|14.1.1|14.1.2|"${CHA_RELEASE:-14.1.3}") ;;
         *) echo 'This CHA does not have a supported v14 installation.'; return 1;;
     esac
     [ ! -L "$backup" ] && [ -f "$inventory" ] && [ ! -L "$inventory" ] &&
@@ -28,7 +28,7 @@ run_refresh() (
     : > "$work/new-backups"
 
     awk -F '|' '$1=="badge" || $4==".choko/community-version" || $4=="opt/capcom/choko-ui.lib.sh" ||
-        $4=="opt/capcom/reboot-fel.sh" ||
+        $4=="opt/capcom/reboot-fel.sh" || $4=="opt/capcom/choko-boot-media.sh" ||
         $4=="etc/init.d/S20joystick" || $4==".choko/S20joystick.choko" ||
         $4==".choko/xinput/raw_gadget.ko" || $4=="usr/sbin/cha-xinput" ||
         $4=="opt/capcom/choko-game-cores.lib.sh" || $4=="opt/capcom/choko-core-library.lib.sh" ||
@@ -72,6 +72,7 @@ run_refresh() (
             case "$phase:$rel" in
                 badge:*|community:opt/capcom/choko-game-cores.lib.sh|community:opt/capcom/choko-core-library.lib.sh|\
                 community:opt/capcom/choko-core-matrix.lib.sh|\
+                community:opt/capcom/choko-boot-media.sh|\
                 community:opt/capcom/cha-control-diagrams.txt|\
                 community:opt/capcom/choko-game-library.lib.sh|community:opt/capcom/choko-game-library-menu.lib.sh|\
                 community:opt/capcom/choko-usb-library.lib.sh|community:opt/capcom/choko-library-export.lib.sh|\
@@ -137,7 +138,7 @@ run_refresh() (
         cmp -s "$inventory" "$work/baseline-inventory" &&
         put_file "$work/new-inventory" "$inventory"; then
         sync
-        printf 'Choko v%s updated successfully.\n' "${CHA_RELEASE:-14.1.2}"
+        printf 'Choko v%s updated successfully.\n' "${CHA_RELEASE:-14.1.3}"
         return 0
     fi
     restored=yes

@@ -4,7 +4,7 @@ set -eu
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
-mkdir "$fixture/boot" "$fixture/upgrade" "$fixture/first" "$fixture/failed" "$fixture/wrong-loader" "$fixture/fel-fail"
+mkdir "$fixture/boot" "$fixture/upgrade" "$fixture/first" "$fixture/failed" "$fixture/wrong-loader" "$fixture/fel-fail" "$fixture/sd"
 cp "$3" "$fixture/boot/zImage"
 python3 -m zipfile -e "$1" "$fixture/pack"
 first="$fixture/pack/FILES_TO_COPY_TO_CHA_DRIVE"
@@ -28,8 +28,12 @@ fel_enable() {
 fel_undo() {
     rm -f "$1/fel-verified"
 }
+cha_boot_matches_root() {
+    [ "${root##*/}" = sd ] && [ "$boot" = "$fixture/boot" ] || return 1
+    cha_media=SD
+}
 
-for kind in first upgrade failed wrong-loader fel-fail; do
+for kind in first upgrade failed wrong-loader fel-fail sd; do
     target="$fixture/$kind"
     mkdir -p "$target/opt/capcom/assets/retro" "$target/usr/share/roms"
     cp "$2" "$target/opt/capcom/capcom"
@@ -41,7 +45,7 @@ done
 
 run_install first "$fixture/first" "$fixture/boot" "$archive"
 test -d "$fixture/first/boot"
-test "$CHA_RELEASE" = 14.1.2
+test "$CHA_RELEASE" = 14.1.3
 test "$(cat "$fixture/first/.choko/community-version")" = "$CHA_RELEASE"
 test -x "$fixture/first/usr/bin/bash"
 test -x "$fixture/first/usr/sbin/cha-xinput"
@@ -66,7 +70,7 @@ test ! -e "$fixture/first/opt/capcom/core-router/cps3.so"
 grep -Fxq "export CHOKOVERSION=\"$CHA_RELEASE\"" "$fixture/first/etc/init.d/S20usbcheck"
 test "$(tail -1 "$fixture/first/.cha-v14-backup/inventory" | cut -d'|' -f1)" = etc/init.d/S20usbcheck
 
-for kind in upgrade failed wrong-loader fel-fail; do
+for kind in upgrade failed wrong-loader fel-fail sd; do
     target="$fixture/$kind"
     tar -xf "$4" -C "$target"
     rm "$target/.choko/runafterupdate"
@@ -74,6 +78,15 @@ for kind in upgrade failed wrong-loader fel-fail; do
     sed -i '0,/_var_wait_for_USB_countdown=7/s//_var_wait_for_USB_countdown=12/' "$init"
     cp "$init" "$target/prior-startup"
 done
+
+run_install upgrade "$fixture/sd" "$fixture/boot" "$archive" SD
+test ! -e "$fixture/sd/.cha-v14-backup/fel-verified"
+test -r "$fixture/sd/opt/capcom/choko-boot-media.sh"
+test "$(cat "$fixture/sd/opt/capcom/assets/games.txt")" = 'owner list'
+run_install undo "$fixture/sd" "$fixture/boot" "$archive" SD
+cmp "$fixture/sd/prior-startup" "$fixture/sd/etc/init.d/S20usbcheck"
+if run_install upgrade "$fixture/wrong-loader" "$fixture/boot" "$archive" SD; then exit 1; fi
+test ! -e "$fixture/wrong-loader/.cha-v14-backup"
 
 run_install upgrade "$fixture/upgrade" "$fixture/boot" "$archive"
 test -f "$fixture/upgrade/.cha-v14-backup/fel-verified"
@@ -96,7 +109,7 @@ test -f "$fixture/first/$badge_dir/console-classic.png"
 printf 'owner Mega Drive badge\n' > "$fixture/original-megadrive"
 cp "$fixture/original-megadrive" "$fixture/upgrade/$badge_dir/megadrive.png"
 inventory="$fixture/upgrade/.cha-v14-backup/inventory"
-printf '14.1.1\n' > "$fixture/upgrade/.choko/community-version"
+printf '14.1.2\n' > "$fixture/upgrade/.choko/community-version"
 previous_version=$(digest "$fixture/upgrade/.choko/community-version")
 awk -F '|' -v p="$badge_dir/" 'index($1,p)!=1' "$inventory" > "$fixture/older-inventory"
 cp "$fixture/older-inventory" "$inventory"

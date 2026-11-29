@@ -10,50 +10,43 @@ export CHOKOVERSION="13.3.0"
 _var_menu_choko_ver=" Choko Hack v${CHOKOVERSION%'.0'}"; _var_menu_choko_ver="${_var_menu_choko_ver%'.0'} "
 _var_wanted_screen_resolution="auto"
 
-# Add (before v1.7) or fix (v1.7+) /boot entry in /etc/fstab
-# Hack to avoid official firmware update writing in eMMC when we are booting from SD card
+. /opt/capcom/choko-boot-media.sh
+
+# Keep /boot on the disk that contains the mounted Linux root.
 fixfstab() {
-  # Boot partition is the first partition of the device with the root partition (root=/dev/mmcblkXp2)
-  _var_boot_partition=""
-  read -r -a _array_kernel_parameters < /proc/cmdline
-  for _var_kernel_parameter in "${_array_kernel_parameters[@]}"
-  do
-    case "$_var_kernel_parameter" in
-      root=*p2)
-        _var_boot_partition="${_var_kernel_parameter#root=}"; _var_boot_partition="${_var_boot_partition%p2}p1"
-      ;;
-    esac
-  done
-  [ -z "$_var_boot_partition" ] && return
-  # Device in /boot entry (fields can be separated by tabs or spaces)
-  _var_boot_partition_in_fstab=""
-  while read -r _var_fstab_device _var_fstab_mount_point _var_fstab_other_fields
-  do
-    if [ "$_var_fstab_mount_point" = "/boot" ] && [ "${_var_fstab_device:0:1}" != "#" ]
-    then
-      _var_boot_partition_in_fstab="$_var_fstab_device"
-      break
+  local pending
+  cha_find_root_media && [ -b "$cha_boot_device" ] && [ ! -L /boot ] || return 1
+  if ! cha_boot_matches_root && awk '$5 == "/boot" { found=1 } END { exit !found }' /proc/self/mountinfo; then
+    umount /boot || return 1
+    # A lower mount may have been hidden by the mount we just removed.
+    if awk '$5 == "/boot" { found=1 } END { exit !found }' /proc/self/mountinfo; then
+      return 1
     fi
-  done < /etc/fstab
-  if [ -n "$_var_boot_partition_in_fstab" ]
-  then
-    if [ "$_var_boot_partition" != "$_var_boot_partition_in_fstab" ]
-    then
-      sed -i "s~^\([[:space:]]*\)${_var_boot_partition_in_fstab}\([[:space:]][[:space:]]*/boot[[:space:]]\)~\1${_var_boot_partition}\2~" /etc/fstab
-      sed -i '/^$/d' /etc/fstab
-    fi
-    umount /boot
-    mount /boot
-  else
-    echo -e "\n${_var_boot_partition}\t/boot\t\tvfat\tdefaults\t0\t0" >> /etc/fstab
-    sed -i '/^$/d' /etc/fstab
-    mount /boot
+  fi
+  pending=$(mktemp /etc/.cha-fstab.XXXXXX) || return 1
+  if ! cp -p /etc/fstab "$pending" || ! awk -v device="$cha_boot_device" '
+      $1 !~ /^#/ && $2 == "/boot" { if (!seen++) { if ($1 == device) print; else { $1=device; print } }; next }
+      { print }
+      END { if (!seen) print device "\t/boot\tvfat\tdefaults\t0\t0" }
+    ' /etc/fstab > "$pending"; then
+    rm -f "$pending"
+    return 1
+  fi
+  if cmp -s /etc/fstab "$pending"; then
+    rm -f "$pending"
+  elif ! mv -f "$pending" /etc/fstab; then
+    rm -f "$pending"
+    return 1
+  fi
+  if ! cha_boot_matches_root; then
+    mkdir -p /boot && mount /boot && cha_boot_matches_root || return 1
   fi
 }
 
 # Return true if /boot is mounted with write access, remounting it read-write if needed
 # (it can be read-only because of fstab options, or remounted read-only by the kernel after FAT errors)
 bootWritable() {
+  cha_boot_matches_root || return 1
   _var_boot_mount_options="$(awk '$2 == "/boot" { print $4; exit }' /proc/mounts)"
   case ",$_var_boot_mount_options," in
     ,,)

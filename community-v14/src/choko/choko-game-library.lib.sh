@@ -1,5 +1,6 @@
 # Managed collections keep membership and core choices in a single atomic catalogue.
 cha_library_init() {
+  # Use the running system's filesystem. The library is local to each boot image.
   CHA_LIBRARY=${CHA_ROOT:-}/.choko/game-library
   CHA_LIBRARY_STATE=$CHA_LIBRARY/catalogue.tsv
 }

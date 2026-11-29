@@ -18,17 +18,11 @@ fel_patched_digest() {
 fel_locate() {
     [ -r /proc/device-tree/compatible ] || return 1
     tr '\000' '\n' </proc/device-tree/compatible | grep -qx allwinner,sun8i-h3 || return 1
-    fel_root=$(awk '$5 == "/" {print $3; exit}' /proc/self/mountinfo)
-    fel_boot=$(awk '$5 == "/boot" {print $3; exit}' /proc/self/mountinfo)
-    [ -n "$fel_root" ] && [ -n "$fel_boot" ] || return 1
-    fel_partition=$(readlink -f "/sys/dev/block/$fel_root") || return 1
-    fel_boot_partition=$(readlink -f "/sys/dev/block/$fel_boot") || return 1
-    fel_disk=${fel_partition%/*}
-    fel_name=${fel_disk##*/}
-    case "$fel_name" in mmcblk[0-9]|mmcblk[0-9][0-9]) ;; *) return 1;; esac
-    [ "$fel_partition" = "$fel_disk/${fel_name}p2" ] &&
-        [ "$fel_boot_partition" = "$fel_disk/${fel_name}p1" ] &&
-        [ "$(cat "$fel_disk/device/type")" = MMC ] || return 1
+    cha_boot_matches_root && [ "$cha_media" = MMC ] || return 1
+    fel_partition=$cha_root_partition
+    fel_boot_partition=$cha_boot_partition
+    fel_disk=$cha_disk
+    fel_name=$cha_disk_name
     case "$(cat "$fel_boot_partition/start")" in 2048|4096) ;; *) return 1;; esac
     set -- "$fel_disk"/"${fel_name}"p*/start
     [ "$#" -eq 2 ] || return 1
@@ -37,7 +31,7 @@ fel_locate() {
         case "$fel_sector" in ''|*[!0-9]*) return 1;; esac
         [ "$fel_sector" -ge 2048 ] || return 1
     done
-    fel_device=/dev/$fel_name
+    fel_device=$cha_disk_device
     [ -b "$fel_device" ]
 }
 

@@ -1,4 +1,4 @@
-# Install and maintain CHA Community Update v14.1.2
+# Install and maintain CHA Community Update v14.1.3
 
 Use a FAT32 USB stick and the CHA's usual power supply. Keep a verified full device image and copies of any FEL backups. The factory install targets the December 2021 1.71 firmware layout on H3 with 4 GB internal eMMC.
 
@@ -14,9 +14,13 @@ Follow the [three-file factory install](FACTORY-ALL-IN-ONE.md). The [upstream Ch
 4. If offered **Maximise built-in storage?**, choose **Yes** to gain room for games without a USB stick or **No** to keep your present layout. Leave the CHA powered through its restarts.
 5. After the carousel loads, verify the Helper opens with **P1 Start + Coin** on the next boot. You can remove the USB after shutdown.
 
-Users on a v14 release candidate or USB trace test build can install this release through **Update v14**. The updater and Helper report the installed version as **14.1.2**. With the release updater on the stick, hold **P1 A + B + C** while powering on to open the confirmation directly. Release the buttons before selecting Yes.
+Users on a v14 release candidate or USB trace test build can install this release through **Update v14**. The updater and Helper report the installed version as **14.1.3**. With the release updater on the stick, hold **P1 A + B + C** while powering on to open the confirmation directly. Release the buttons before selecting Yes.
 
-On v13.3.0, the updater selects the FEL patch by the exact bootloader fingerprint. Hardware testing confirmed successful installation of the v14.1.2 patch on Choko's pre-expanded U-Boot 2021.04 image. Keep a complete backup and access to the physical FEL button when updating the bootloader. The installer stops before writing on unrecognised bootloaders.
+On eMMC with v13.3.0, the updater selects the FEL patch by the exact bootloader fingerprint. Hardware testing confirmed successful installation of the v14.1.2 patch on Choko's pre-expanded U-Boot 2021.04 image. Keep a complete backup and access to the physical FEL button when updating the bootloader. The eMMC upgrade stops before writing on unrecognised bootloaders.
+
+### Upgrade or update an SD installation
+
+Boot Choko from the SD card, then use the same **CHA_MOD** USB procedure. The installer checks that the running Linux root and its mounted boot partition are on the same card. The SD software upgrade keeps both bootloaders unchanged. Games imported to **Internal** go to the system currently running from the SD card. Storage expansion and **Restart in FEL Mode** on SD are unavailable in this build. The factory procedure remains for eMMC.
 
 ## Expand storage later
 

@@ -4,6 +4,8 @@ Open **Helper → Game List Manager** to edit the main carousel or another inter
 
 **Helper → Tools → Import games to internal storage** offers the same import flow. Pick the destination, then an Automatic Lists ROM folder or ZIP files placed directly on the USB stick. An Automatic Lists pack can fetch missing media before the import. Choose one ROM or all ROMs in the folder. The CHA stores imported files in its shared library, and the internal collection works after the USB stick is removed.
 
+For game management, **internal storage** means the running system’s game library. An eMMC boot uses its own library, and a standard SD boot uses the library on the SD system partition. Switching boot media switches libraries. These rules apply to the on-device game tools. The Windows FEL editor and the internal storage expansion tool have separate device requirements.
+
 Under **Manage a game in this list**, choose a core, a button profile from A to E, a system badge, or a genre. The button profile controls how the six physical action buttons map to the game. Existing catalogue tags remain available as defaults. Copying or moving a game carries its per-game settings. If a list already has a different ROM under the same filename, a single-game action lets you choose which version to keep. A bulk import reports conflicts and leaves the existing entries in place.
 
 The Automatic Lists catalogue uses a short system code for CP System, CP System II, and CP System III. Choosing an emulator core leaves that system tag unchanged. Imported games without a recognized system code use the **Arcade Classic** badge. The system badge picker can override it with **Console Classic** or a specific platform.

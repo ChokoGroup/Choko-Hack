@@ -4,8 +4,15 @@ repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
 for lib in game-cores core-library game-library usb-library game-library-menu library-export; do
   . "$repo/src/choko/choko-$lib.lib.sh"
 done
-CHA_ROOT=$(mktemp -d)
-trap 'rm -rf -- "$CHA_ROOT"' EXIT
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+inactive_root=$work/emmc
+mkdir -p "$inactive_root/.choko/game-library"
+CHA_ROOT=$inactive_root
+cha_library_init
+printf 'L\tmain\tOriginal eMMC list\t-\n' > "$CHA_LIBRARY_STATE"
+cp -a "$inactive_root" "$work/emmc-before"
+CHA_ROOT=$work/sd
 cha_library_init
 mkdir -p "$CHA_ROOT"/{mnt,run,usr/share/roms,opt/capcom/assets/{games,sounds,options},.choko/{patches,game-library/{roms,media}}}
 cp "$repo/windows-manager/assets/usb_exec.sh" "$CHA_ROOT/opt/capcom/cha-usb-export-launcher.sh"
@@ -36,6 +43,12 @@ printf 'game.zip\tframeskip\t1\n' > "$source/Arcade.core-options.tsv"
 printf 'device:custom.so\n' > "$source/Arcade.default-core"
 id=aaaaaaaaaaaaaaaaaaaa
 cha_library_transaction cha_usb_copy_to_internal "$id" "$source" Arcade
+[[ $CHA_LIBRARY == "$work/sd/.choko/game-library" ]]
+[[ $(cha_library_title "$id") == Arcade ]]
+rom_hash=$(sha256sum "$source/roms/Arcade/game.zip")
+art_hash=$(sha256sum "$source/assets/games/game.png")
+cmp "$source/roms/Arcade/game.zip" "$CHA_LIBRARY/roms/${rom_hash%% *}"
+cmp "$source/assets/games/game.png" "$CHA_LIBRARY/media/${art_hash%% *}"
 before=$(sha256sum "$CHA_LIBRARY_STATE")
 single="$CHA_ROOT/mnt/$(cha_library_export_usb "$CHA_ROOT/mnt" one 1)"
 [[ -s $single/usb_exec.sh && $(cat "$single/Arcade.default-core") == usb:custom.so ]]
@@ -66,4 +79,9 @@ mv "$CHA_ROOT/.choko/patches/custom.so" "$CHA_ROOT/.choko/patches/custom.disable
 if cha_library_export_usb "$CHA_ROOT/mnt" all 0; then exit 1; fi
 [[ $(find "$CHA_ROOT/mnt" -maxdepth 1 -name 'CHA Export *' | wc -l) == 2 ]]
 [[ ! $(find "$CHA_ROOT/mnt" -name '.cha-export-incomplete.*' -print) ]]
+diff -r -- "$work/emmc-before" "$inactive_root"
+CHA_ROOT=$inactive_root
+cha_library_init
+[[ $(cha_library_title main) == 'Original eMMC list' && ! $(cha_library_title "$restored") ]]
+echo 'PASS USB import follows the active system root and leaves the other library unchanged'
 echo 'PASS internal-to-USB single/all exports, dependencies, copied cores, restore and failed-export cleanup'

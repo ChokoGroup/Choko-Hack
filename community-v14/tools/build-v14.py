@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE_VERSION = "14.1.2"
+RELEASE_VERSION = "14.1.3"
 BASE_FILES = {
     "boot.scr": "09d195e51b94a7a5e4a26b24e7b57ca074a90d116cc070221ee3a9dd88d2c87b",
     "hackinstall.tar.gz": "0306356d2cbb03e8f50ef5da9512fe4cececfb1ba5671deeb65af3a9761220ba",
@@ -166,6 +166,7 @@ def community_payload(payload, native, xinput):
     for destination in ("usr/sbin/cha-xinput", ".choko/xinput/raw_gadget.ko"):
         add(destination, (xinput / destination).read_bytes(), 0o755 if destination.startswith("usr/") else 0o644)
     add("opt/capcom/reboot-fel.sh", script(ROOT / "src/fel/reboot-fel.sh"), 0o755)
+    add("opt/capcom/choko-boot-media.sh", script(ROOT / "src/fel/boot-media.sh"))
     add("opt/capcom/core-router/routes.conf.example", script(ROOT / "examples/routes.conf.example"))
     add("opt/capcom/core-router/effective-routes.awk", script(ROOT / "src/router/effective-routes.awk"))
     add(".choko/community-version", f"{RELEASE_VERSION}\n".encode())
@@ -215,7 +216,8 @@ def main():
     menu = script(ROOT / "installer/menu.sh") + b"\n"
     first_files = {name: (base / name).read_bytes() for name in ("boot.scr", "uInitrd-CHA_MOD")}
     first_files["hackinstall.sh"] = shared + script(ROOT / "installer/first.sh")
-    fel = (fel_patch_function("fel_patch_bytes", "fel-spl-delta.tsv") +
+    fel = (script(ROOT / "src/fel/boot-media.sh") + b"\n" +
+           fel_patch_function("fel_patch_bytes", "fel-spl-delta.tsv") +
            fel_patch_function("fel_patch_bytes_2021", "fel-spl-delta-2021.tsv", check_original=True) +
            script(ROOT / "installer/fel.sh") + b"\n")
     if args.factory_tools:

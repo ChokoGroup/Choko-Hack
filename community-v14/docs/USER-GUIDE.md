@@ -91,6 +91,8 @@ Supply your own game files, BIOS files, artwork and music. Start with a small te
 
 ### Copy a whole USB collection to the CHA
 
+**Internal storage** means the game library belonging to the system you booted. On a standard SD installation, imports go to the SD card. Booting back into the eMMC installation shows that installation’s own lists.
+
 1. Play the USB list once to check it and create its catalogue if needed.
 2. Open **Helper → Tools → Import game list from USB** and select the list. If you already have it open in **Game list manager**, choose **Copy list to internal storage** instead.
 3. Confirm the copy. Choko keeps the display name, game order, linked artwork and music, tags and available core choices. If the name is already used internally, rename one of the lists first.

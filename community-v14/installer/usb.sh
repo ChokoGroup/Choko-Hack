@@ -47,12 +47,21 @@ if [ "${1:-}" = --helper-expand-storage ]; then
     [ "$storage_staged" = no ] || restart_installer
     exit 202
 fi
+if ! cha_boot_matches_root; then
+    echo '  The boot partition could not be matched to the running system. No changes made.'
+    wait_button
+    exit 202
+fi
+install_media=$cha_media
+install_disk=$cha_disk_device
 while :; do
     if [ -e /.cha-v14-backup ]; then
         installed_route=$(cat /.cha-v14-backup/route 2>/dev/null)
         set -- 'Update v14'
         if storage_available; then set -- "$@" 'Expand storage'; fi
-        if ! fel_is_ready; then set -- "$@" 'Enable USB recovery restart (FEL)'; fi
+        if [ "$install_media" = MMC ] && ! fel_is_ready; then
+            set -- "$@" 'Enable USB recovery restart (FEL)'
+        fi
         case "$installed_route" in
             upgrade)
                 [ -f /.cha-v14-backup/inventory ] || exit 202
@@ -71,8 +80,14 @@ while :; do
     fi
     case "$installer_action" in
         'Upgrade to v14')
-            installer_confirm 'Upgrade to Choko v14?' '  Includes USB recovery restart for backups and repairs.
-  The original bootloader is backed up to this USB stick.' || {
+            if [ "$install_media" = SD ]; then
+                upgrade_details='  Updates Choko on the running SD card.
+  Software FEL and storage expansion are unavailable for this SD installation.'
+            else
+                upgrade_details='  Includes USB recovery restart for backups and repairs.
+  The original bootloader is backed up to this USB stick.'
+            fi
+            installer_confirm 'Upgrade to Choko v14?' "$upgrade_details" || {
                 [ "$boot_update" = no ] && continue
                 exit 202
             }
@@ -104,6 +119,11 @@ while :; do
 done
 
 printf '\033[H\033[2J\n  CHOKO v14 INSTALLER\n\n'
+if ! cha_boot_matches_root || [ "$install_media:$install_disk" != "$cha_media:$cha_disk_device" ]; then
+    echo '  The boot media changed. No changes made.'
+    wait_button
+    exit 202
+fi
 if [ "$route" = undo ]; then
     if ! run_install verify-undo / /boot "$folder/hackinstall.tar.xz" || ! fel_undo; then
         echo '  Undo stopped. Keep the CHA powered and retain the USB backup.'
@@ -115,7 +135,7 @@ install_status=0
 case "$route" in
     refresh) run_refresh / "$folder/hackinstall.tar.xz" || install_status=$?;;
     enable-fel) fel_enable || install_status=$?;;
-    *) run_install "$route" / /boot "$folder/hackinstall.tar.xz" || install_status=$?;;
+    *) run_install "$route" / /boot "$folder/hackinstall.tar.xz" "$install_media" || install_status=$?;;
 esac
 case "$install_status" in
     0)
