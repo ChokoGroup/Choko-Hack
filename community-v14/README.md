@@ -20,6 +20,7 @@ See the [build guide](docs/RELEASE.md) for the installer and the [Windows build 
 
 ## Start here
 
+- [Beginner’s user guide and button shortcuts](docs/USER-GUIDE.md)
 - [Install, update, expand storage, and undo](installer/INSTRUCTIONS.md)
 - [First install on factory firmware 1.71](installer/FACTORY-ALL-IN-ONE.md)
 - [Use the Helper, carousel, and game settings](docs/FEATURES.md)
